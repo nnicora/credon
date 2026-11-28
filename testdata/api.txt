@@ -1,0 +1,330 @@
+package credon // github.com/nnicora/credon
+
+const (
+	DefaultRetries = 3
+
+	DefaultRetryDelay = 250 * time.Millisecond
+
+	DefaultMaxRetryDelay = 5 * time.Second
+)
+var (
+	ErrUnavailable      = errors.New("credon: unavailable")
+	ErrNoCredential     = kindOf(ErrUnavailable, "credon: the profile holds no current credential")
+	ErrPermissionDenied = errors.New("credon: permission denied")
+	ErrServerIdentity   = errors.New("credon: the server is not the credon this client expects")
+	ErrBadResponse      = errors.New("credon: the answer does not verify")
+	ErrUnsupported      = errors.New("credon: the server does not serve GetCredential")
+	ErrInvalidArgument  = errors.New("credon: invalid argument")
+	ErrClosed           = errors.New("credon: the client is closed")
+)
+type Client struct {
+	// contains filtered or unexported fields
+}
+func New(address string, opts ...Option) (*Client, error)
+func (c *Client) Close() error
+func (c *Client) Fingerprint() string
+func (c *Client) GetCredential(ctx context.Context, profile string) (Credential, error)
+type Credential = wire.Credential
+type CredentialVersion = wire.CredentialVersion
+type Option func(*settings)
+func WithAnyServer() Option
+func WithIdentityFingerprint(fps ...string) Option
+func WithRequestKey(key ed25519.PrivateKey) Option
+func WithRequestKeyFile(path string) Option
+func WithRequiredPins() Option
+func WithRetries(n int) Option
+func WithRetryDelay(first, maxDelay time.Duration) Option
+func WithServerUID(uid uint32) Option
+func WithServerURI(uri string) Option
+func WithTLS(cfg *tls.Config) Option
+func WithTLSFiles(certFile, keyFile, serverCAFile string) Option
+func WithTransport(t Transport) Option
+type Transport int
+const (
+	TransportGRPC Transport = iota
+
+	TransportHTTP
+)
+
+package credontest // github.com/nnicora/credon/credontest
+
+const DefaultMaxSkew = 2 * time.Minute
+func NewRequestKey() (ed25519.PrivateKey, error)
+type Mode int
+const (
+	Honest Mode = iota
+
+	GarbledSeal
+
+	OtherProfileSeal
+
+	UnpaddedRecord
+
+	ForeignSignature
+
+	NoSignature
+
+	WrongNonce
+
+	OtherIdentity
+)
+type Option func(*Server) error
+func WithAllowedUIDs(uids ...uint32) Option
+func WithIdentity(key ed25519.PrivateKey) Option
+func WithMaxSkew(d time.Duration) Option
+func WithRetryDelay(d time.Duration) Option
+func WithTLS() Option
+type Server struct {
+	// contains filtered or unexported fields
+}
+func Start(opts ...Option) (*Server, error)
+func (s *Server) AddProfile(name string, requestKeys ...ed25519.PublicKey) error
+func (s *Server) ClearCredential(name string)
+func (s *Server) ClientTLSFiles() (certFile, keyFile, serverCAFile string)
+func (s *Server) Close() error
+func (s *Server) FailNext(n int, reason wire.Reason)
+func (s *Server) Fingerprint() string
+func (s *Server) NetworkAddress() string
+func (s *Server) RefuseClientCertificates(refuse bool)
+func (s *Server) Requests() int
+func (s *Server) ServerUID() uint32
+func (s *Server) ServerURI() string
+func (s *Server) SetCredential(name string, c wire.Credential) error
+func (s *Server) SetMode(m Mode)
+func (s *Server) SocketAddress() string
+
+package conformance // github.com/nnicora/credon/conformance
+
+var ErrNonConforming = errors.New("conformance: the implementation does not conform to credon/v1")
+func Check(v *Vectors, impl Implementation) []error
+func Run(impl Implementation) error
+func ToWire(c Credential) wire.Credential
+type Credential struct {
+	Current  Version  `json:"current"`
+	Previous *Version `json:"previous,omitempty"`
+}
+func FromWire(c wire.Credential) Credential
+type DigestCase struct {
+	Name   string `json:"name"`
+	Fields []Hex  `json:"fields"`
+	Digest Hex    `json:"digest"`
+}
+type FingerprintCase struct {
+	Identity    Hex    `json:"identity"`
+	Fingerprint string `json:"fingerprint"`
+}
+type Hex []byte
+func (h Hex) MarshalJSON() ([]byte, error)
+func (h *Hex) UnmarshalJSON(b []byte) error
+type Implementation interface {
+	ValidProfile(name string) bool
+	Digest(fields [][]byte) []byte
+	RequestTranscript(profile string, timestampMS int64, nonce, recipient []byte) []byte
+	ResponseTranscript(profile string, nonce, requestSignature, recipient, enc, sealed, identity []byte) []byte
+
+	Sign(seed, message []byte) []byte
+	Fingerprint(identity []byte) string
+	CredentialInfo(profile string) []byte
+
+	CheckPublicKey(key []byte) error
+	MarshalRecord(c Credential) ([]byte, error)
+	ParseRecord(record []byte) (Credential, error)
+
+	Open(scalar []byte, profile string, enc, sealed []byte) ([]byte, error)
+}
+func Reference() Implementation
+type InfoCase struct {
+	Profile string `json:"profile"`
+	Info    Hex    `json:"info"`
+}
+type MarshalRefusalCase struct {
+	Name       string     `json:"name"`
+	Credential Credential `json:"credential"`
+}
+type OpenCase struct {
+	Name             string `json:"name"`
+	RecipientPrivate Hex    `json:"recipientPrivate"`
+	Profile          string `json:"profile"`
+	Enc              Hex    `json:"enc"`
+	Sealed           Hex    `json:"sealed"`
+	Record           Hex    `json:"record"`
+}
+type ProfileCases struct {
+	Valid   []string `json:"valid"`
+	Invalid []string `json:"invalid"`
+}
+type ReasonCase struct {
+	Reason    string `json:"reason"`
+	Code      uint32 `json:"code"`
+	Retryable bool   `json:"retryable"`
+}
+type RecordCase struct {
+	Name       string     `json:"name"`
+	Credential Credential `json:"credential"`
+	Record     Hex        `json:"record"`
+}
+type RecordRefusalCase struct {
+	Name   string `json:"name"`
+	Record Hex    `json:"record"`
+}
+type RequestCase struct {
+	Name        string `json:"name"`
+	Profile     string `json:"profile"`
+	TimestampMS int64  `json:"timestampMs"`
+	Nonce       Hex    `json:"nonce"`
+	Recipient   Hex    `json:"recipient"`
+	Transcript  Hex    `json:"transcript"`
+}
+type ResponseCase struct {
+	Name             string `json:"name"`
+	Profile          string `json:"profile"`
+	Nonce            Hex    `json:"nonce"`
+	RequestSignature Hex    `json:"requestSignature"`
+	Recipient        Hex    `json:"recipient"`
+	Enc              Hex    `json:"enc"`
+	Sealed           Hex    `json:"sealed"`
+	Identity         Hex    `json:"identity"`
+	Transcript       Hex    `json:"transcript"`
+}
+type SignatureCase struct {
+	Name      string `json:"name"`
+	Seed      Hex    `json:"seed"`
+	PublicKey Hex    `json:"publicKey"`
+	Message   Hex    `json:"message"`
+	Signature Hex    `json:"signature"`
+}
+type Vectors struct {
+	Protocol            string               `json:"protocol"`
+	TranscriptVersion   uint32               `json:"transcriptVersion"`
+	Profiles            ProfileCases         `json:"profiles"`
+	Digests             []DigestCase         `json:"digests"`
+	RequestTranscripts  []RequestCase        `json:"requestTranscripts"`
+	ResponseTranscripts []ResponseCase       `json:"responseTranscripts"`
+	Signatures          []SignatureCase      `json:"signatures"`
+	Fingerprints        []FingerprintCase    `json:"fingerprints"`
+	CredentialInfos     []InfoCase           `json:"credentialInfos"`
+	WeakKeys            []WeakKeyCase        `json:"weakKeys"`
+	Records             []RecordCase         `json:"records"`
+	RecordRefusals      []RecordRefusalCase  `json:"recordRefusals"`
+	MarshalRefusals     []MarshalRefusalCase `json:"marshalRefusals"`
+	Opens               []OpenCase           `json:"opens"`
+	Reasons             []ReasonCase         `json:"reasons"`
+}
+func Load() (*Vectors, error)
+type Version struct {
+	Version         string `json:"version"`
+	Username        string `json:"username"`
+	Value           Hex    `json:"value"`
+	ActiveFromMS    int64  `json:"activeFromMs"`
+	ReadableUntilMS int64  `json:"readableUntilMs"`
+}
+type WeakKeyCase struct {
+	Name string `json:"name"`
+	Key  Hex    `json:"key"`
+}
+
+package wire // github.com/nnicora/credon/wire
+
+const (
+	PublicKeyLen = 65
+
+	EncLen = 65
+)
+const (
+	RecordBlock = 512
+
+	MaxValueLen = 4096
+
+	MaxUsernameLen = 256
+
+	MaxVersionLen = 64
+
+	MaxRecordLen = (2 + 2*(versionOverhead+MaxVersionLen+MaxUsernameLen+MaxValueLen) + RecordBlock - 1) /
+		RecordBlock * RecordBlock
+
+	MaxSealedLen = MaxRecordLen + 16
+)
+const (
+	LabelRequest    = Protocol + "|request"
+	LabelResponse   = Protocol + "|response"
+	LabelDigest     = Protocol + "|digest"
+	LabelCredential = Protocol + "|credential"
+	LabelIdentity   = Protocol + "|identity"
+)
+const (
+	NonceLen = 16
+
+	SignatureLen = ed25519.SignatureSize
+
+	IdentityKeyLen = ed25519.PublicKeySize
+
+	MaxProfileLen = 64
+)
+const Domain = "credon.v1"
+const FingerprintPrefix = "sha256:"
+const OpGetCredential = "get-credential"
+const Protocol = "credon/v1"
+const TranscriptVersion uint32 = 1
+var ErrAuth = errors.New("credon: the signature does not verify")
+var ErrOpen = errors.New("credon: the sealed credential could not be opened")
+var ErrWeakKey = errors.New("credon: not a usable Ed25519 public key: its 32 bytes are not the canonical encoding " +
+	"of a point, or the point is of small order (such a key verifies signatures nobody made)")
+func AEAD() hpke.AEAD
+func CheckPublicKey(pub ed25519.PublicKey) error
+func CredentialInfo(profile string) []byte
+func Digest(fields ...[]byte) [sha256.Size]byte
+func Fingerprint(identity ed25519.PublicKey) string
+func KDF() hpke.KDF
+func KEM() hpke.KEM
+func MarshalKeyPair(priv ed25519.PrivateKey) (privPEM, pubPEM []byte, err error)
+func MarshalRecord(c Credential) ([]byte, error)
+func MatchesFingerprint(identity ed25519.PublicKey, fp string) bool
+func NewNonce() []byte
+func NewOneTimeKey() (hpke.PrivateKey, error)
+func Open(sk hpke.PrivateKey, info, enc, ciphertext []byte) ([]byte, error)
+func ParsePrivateKey(pemBytes []byte) (ed25519.PrivateKey, error)
+func ParsePublicKey(pemBytes []byte) (ed25519.PublicKey, error)
+func ParseRecipientKey(b []byte) (hpke.PublicKey, error)
+func RequestTranscript(profile string, timestampMS int64, nonce, recipient []byte) []byte
+func ResponseTranscript(profile string, nonce, requestSignature, recipient, enc, sealed []byte,
+	identity ed25519.PublicKey,
+) []byte
+func Seal(pk hpke.PublicKey, info, plaintext []byte) (enc, ciphertext []byte, err error)
+func SignRequest(key ed25519.PrivateKey, transcript []byte) []byte
+func SignResponse(key ed25519.PrivateKey, transcript []byte) []byte
+func TimestampMS(t time.Time) int64
+func ValidFingerprint(s string) bool
+func ValidProfile(name string) bool
+func VerifyRequest(pub ed25519.PublicKey, transcript, signature []byte) error
+func VerifyResponse(pub ed25519.PublicKey, transcript, signature []byte) error
+type Credential struct {
+	Current  CredentialVersion
+	Previous *CredentialVersion
+}
+func ParseRecord(b []byte) (Credential, error)
+func (c *Credential) Zero()
+type CredentialVersion struct {
+	Version string
+
+	Username string
+
+	Value []byte
+
+	ActiveFrom time.Time
+
+	ReadableUntil time.Time
+}
+func (v *CredentialVersion) Zero()
+type Reason string
+const (
+	ReasonNoCredential Reason = "CREDON_NO_CREDENTIAL"
+
+	ReasonBusy Reason = "CREDON_BUSY"
+
+	ReasonStarting Reason = "CREDON_STARTING"
+)
+func Reasons() []Reason
+func (r Reason) Code() uint32
+func (r Reason) RetryDelay() time.Duration
+func (r Reason) Retryable() bool
+

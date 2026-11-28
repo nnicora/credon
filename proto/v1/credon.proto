@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package credon.v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "github.com/nnicora/credon/proto/v1;credonv1";
+
+// HOW THIS FILE CHANGES. credon and its clients speak ONE protocol version, built together from this file: a field or
+// an RPC is added, changed or removed in place — no `reserved` line, no compatibility field, no version negotiation —
+// and `make proto-gen` regenerates the Go code and the OpenAPI document. credon refuses a request that carries a field
+// it does not have; a client never reads a field of an answer it does not have. The package, credon.v1, is the API's
+// version: a new API version is a new proto package.
+//
+// THE TRANSCRIPT VERSION. Everything credon and its clients sign or seal (wire: RequestTranscript, ResponseTranscript,
+// CredentialInfo) binds the transcript version (wire.TranscriptVersion, 1) at a fixed position, so nothing signed or
+// sealed under one version's layouts is ever taken for another's. It is not negotiated and travels in no message.
+
+// CredentialService is credon's API: a service asks its credon sidecar for the credential of a profile — the login and
+// password it uses to reach a database or another service — and gets the current version and, while a rotation's
+// overlap lasts, the previous one. It is served on a unix socket (a sidecar), on a mutual-TLS network port, or both —
+// gRPC on HTTP/2, and this JSON API on HTTP/1.1. The byte layouts and transcripts named below are defined in package
+// wire.
+//
+// WHO MAY ASK. A request is authorized twice. First by the identity of the connection it arrived on — on the socket
+// the kernel's uid and gid of the peer, on the network the one identity of its verified client certificate — against
+// the profile's caller entries. Then by `auth`: an Ed25519 signature, by one of the request keys of the entry that
+// matched (one or two, so a caller can roll its key), over the request transcript, fresh (within the server's skew)
+// and never seen before by the process. Every entry has request keys, on the socket too: the signature binds the
+// one-time key the answer is sealed to, so no party that merely shares the caller's uid or network identity can have
+// the credential sealed to a key of its own. An unknown profile, a caller the profile does not list and a request
+// whose auth does not verify get the same answer: PERMISSION_DENIED (HTTP 403), which names no cause.
+//
+// NOTHING SECRET TRAVELS IN THE CLEAR. The credential record (wire: MarshalRecord) travels sealed with HPKE (RFC 9180,
+// DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM) to the one-time P-256 public key the client sends with the
+// request, under an info string that binds the profile and the transcript version (wire.CredentialInfo). The record
+// is padded to whole blocks, so the sealed answer does not tell the password's length.
+//
+// CREDON'S ANSWERS ARE AUTHENTICATED. Every answer carries the deployment's identity public key (Ed25519) and
+// `response_signature`, its signature over the response transcript (wire.ResponseTranscript): the profile, the
+// request's nonce, the SHA-256 of the request's signature, the digest of the recipient key, enc and the sealed
+// credential, and the identity's fingerprint. A client that pinned the identity (its fingerprint, wire.Fingerprint)
+// therefore detects any party that answers in credon's place, and an answer to another request, replayed or moved, is
+// refused.
+//
+// REFUSALS. A refusal is a gRPC status (over HTTP, the gateway's JSON google.rpc.Status) whose ErrorInfo, when it has
+// one, is in the domain "credon.v1": CREDON_NO_CREDENTIAL (UNAVAILABLE, with a RetryInfo: the profile holds no current
+// version yet), CREDON_BUSY (RESOURCE_EXHAUSTED, with a RetryInfo) and CREDON_STARTING (UNAVAILABLE, with a
+// RetryInfo: the process has not finished starting).
+service CredentialService {
+  // GetCredential answers the profile's credential, sealed to recipient_public_key.
+  rpc GetCredential(GetCredentialRequest) returns (GetCredentialResponse) {
+    option (google.api.http) = {
+      post: "/v1/credential/{profile}"
+      body: "*"
+    };
+  }
+}
+
+// RequestAuth is the caller's proof that it made the request.
+message RequestAuth {
+  // Milliseconds since the Unix epoch, when the client made the request.
+  int64 timestamp_ms = 1;
+  // The Ed25519 signature (64 bytes) over wire.RequestTranscript, by one of the caller entry's request keys.
+  bytes signature = 2;
+}
+
+message GetCredentialRequest {
+  // The profile: 1 to 64 bytes of [a-z0-9], ".", "_" and "-", starting with a letter or a digit (wire.ValidProfile).
+  string profile = 1;
+  // The client's one-time P-256 public key (an uncompressed point, 65 bytes) the credential record is sealed to.
+  bytes recipient_public_key = 2;
+  // 16 random bytes, new for every request: the response is signed over it, and RequestAuth makes it single-use.
+  bytes request_nonce = 3;
+  // Required.
+  RequestAuth auth = 4;
+}
+
+message GetCredentialResponse {
+  // The HPKE encapsulated key (65 bytes).
+  bytes enc = 1;
+  // The credential record (wire.MarshalRecord), sealed with HPKE to recipient_public_key under wire.CredentialInfo.
+  bytes sealed_credential = 2;
+  // The deployment's identity public key (Ed25519, 32 bytes): what a client pins, by its fingerprint.
+  bytes identity_public_key = 3;
+  // The identity's Ed25519 signature (64 bytes) over wire.ResponseTranscript.
+  bytes response_signature = 4;
+}

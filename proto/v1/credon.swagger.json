@@ -1,0 +1,150 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "v1/credon.proto",
+    "version": "version not set"
+  },
+  "tags": [
+    {
+      "name": "CredentialService"
+    }
+  ],
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "paths": {
+    "/v1/credential/{profile}": {
+      "post": {
+        "summary": "GetCredential answers the profile's credential, sealed to recipient_public_key.",
+        "operationId": "CredentialService_GetCredential",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetCredentialResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "profile",
+            "description": "The profile: 1 to 64 bytes of [a-z0-9], \".\", \"_\" and \"-\", starting with a letter or a digit (wire.ValidProfile).",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/CredentialServiceGetCredentialBody"
+            }
+          }
+        ],
+        "tags": [
+          "CredentialService"
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "CredentialServiceGetCredentialBody": {
+      "type": "object",
+      "properties": {
+        "recipientPublicKey": {
+          "type": "string",
+          "format": "byte",
+          "description": "The client's one-time P-256 public key (an uncompressed point, 65 bytes) the credential record is sealed to."
+        },
+        "requestNonce": {
+          "type": "string",
+          "format": "byte",
+          "description": "16 random bytes, new for every request: the response is signed over it, and RequestAuth makes it single-use."
+        },
+        "auth": {
+          "$ref": "#/definitions/v1RequestAuth",
+          "description": "Required."
+        }
+      }
+    },
+    "protobufAny": {
+      "type": "object",
+      "properties": {
+        "@type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {}
+    },
+    "rpcStatus": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/protobufAny"
+          }
+        }
+      }
+    },
+    "v1GetCredentialResponse": {
+      "type": "object",
+      "properties": {
+        "enc": {
+          "type": "string",
+          "format": "byte",
+          "description": "The HPKE encapsulated key (65 bytes)."
+        },
+        "sealedCredential": {
+          "type": "string",
+          "format": "byte",
+          "description": "The credential record (wire.MarshalRecord), sealed with HPKE to recipient_public_key under wire.CredentialInfo."
+        },
+        "identityPublicKey": {
+          "type": "string",
+          "format": "byte",
+          "description": "The deployment's identity public key (Ed25519, 32 bytes): what a client pins, by its fingerprint."
+        },
+        "responseSignature": {
+          "type": "string",
+          "format": "byte",
+          "description": "The identity's Ed25519 signature (64 bytes) over wire.ResponseTranscript."
+        }
+      }
+    },
+    "v1RequestAuth": {
+      "type": "object",
+      "properties": {
+        "timestampMs": {
+          "type": "string",
+          "format": "int64",
+          "description": "Milliseconds since the Unix epoch, when the client made the request."
+        },
+        "signature": {
+          "type": "string",
+          "format": "byte",
+          "description": "The Ed25519 signature (64 bytes) over wire.RequestTranscript, by one of the caller entry's request keys."
+        }
+      },
+      "description": "RequestAuth is the caller's proof that it made the request."
+    }
+  }
+}
